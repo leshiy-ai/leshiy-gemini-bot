@@ -205,7 +205,7 @@ const AI_MODELS = {
     TEXT_TO_IMAGE_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
-        MODEL: '@cf/stabilityai/stable-diffusion-xl-base-1.0', 
+        MODEL: '@cf/black-forest-labs/flux-2-klein-4b', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
         pricing: 0 // бесплатно
@@ -214,7 +214,7 @@ const AI_MODELS = {
     FREE_TO_T2I_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
-        MODEL: '@cf/stabilityai/stable-diffusion-xl-base-1.0', 
+        MODEL: '@cf/black-forest-labs/flux-1-schnell', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
     },
