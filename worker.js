@@ -205,7 +205,7 @@ const AI_MODELS = {
     TEXT_TO_IMAGE_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
-        MODEL: '@cf/black-forest-labs/flux-2-klein-4b', 
+        MODEL: '@cf/black-forest-labs/flux-1-schnell', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
         pricing: 0 // бесплатно
