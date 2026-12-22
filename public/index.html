@@ -8596,13 +8596,30 @@
         showToast('Состояние сброшено', 'info');
     }
     // Кнопка 🗑 в саб-хедере чата: сброс на приветственный экран «Привет! Я Пиксель»
-    function resetChat() {
+    async function resetChat() {
         chatHistory = [];
+        // welcomeScreen лежит ВНУТРИ chatArea — innerHTML='' его удаляет, поэтому возвращаем узел в DOM
         chatArea.innerHTML = '';
+        chatArea.appendChild(welcomeScreen);
         welcomeScreen.style.display = 'flex';
         if (typeof userInput !== 'undefined' && userInput.value) {
             userInput.value = '';
             autoResize(userInput);
+        }
+        // Очищаем историю на сервере (S3), чтобы чат не вернулся при обновлении страницы
+        s3HistoryOffset = 0;
+        s3HistoryHasMore = false;
+        s3HistoryTotal = 0;
+        if (user) {
+            try {
+                await fetch(API_URL + '/api', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: 'chat_history', auth: getAuth(), payload: { action: 'clear' } })
+                });
+            } catch(e) {
+                console.error('Ошибка очистки истории чата:', e);
+            }
         }
         showToast('Чат очищен', 'success');
     }
