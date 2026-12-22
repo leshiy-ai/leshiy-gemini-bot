@@ -1003,17 +1003,26 @@ async function handleImage(auth, payload, env, monolith) {
             return formatResponse(false, 'Нет референсных изображений для i2i');
         }
 
-        if (!isAuth) return formatResponse(false, 'Для I2I нужна авторизация');
-        const balance = await getUserBalance(chatId, env, monolith);
-        if (balance < 4) return formatResponse(false, 'Недостаточно кредитов. Нужно 4¢.', balance);
+        const modelInfo = getWebModel('IMAGE_TO_IMAGE', AI_MODELS, AI_MODEL_MENU_CONFIG, payload.model, env, monolith.activeModelsOverrides);
+        if (!modelInfo) return formatResponse(false, 'Нет модели для I2I');
+
+        const i2iCost = modelInfo.config.pricing || 4;
+        if (i2iCost > 0) {
+            if (!isAuth) return formatResponse(false, 'Для I2I нужна авторизация');
+            const balance = await getUserBalance(chatId, env, monolith);
+            if (balance < i2iCost) return formatResponse(false, `Недостаточно кредитов. Нужно ${i2iCost}¢.`, balance);
+        }
 
         let imageResult;
         try {
-            const modelInfo = getWebModel('IMAGE_TO_IMAGE', AI_MODELS, AI_MODEL_MENU_CONFIG, payload.model, env, monolith.activeModelsOverrides);
-            if (!modelInfo) return formatResponse(false, 'Нет модели для I2I');
             console.log(`[WebHandler] I2I using: ${modelInfo.key} (${modelInfo.config.SERVICE})`);
 
             const refImage = payload.reference_images[0];
+            // Клиент присылает data URL ("data:image/png;base64,...") — отрезаем префикс
+            let refBase64 = refImage;
+            if (typeof refBase64 === 'string' && refBase64.includes(',')) {
+                refBase64 = refBase64.split(',')[1];
+            }
             const isKieAi = modelInfo.config.SERVICE === 'KIEAI';
 
             if (isKieAi) {
@@ -1043,19 +1052,22 @@ async function handleImage(auth, payload, env, monolith) {
                 const taskId = await createTaskKieAi(chatId, modelInfo.config, input, env, callbackUrl);
                 if (!taskId) return formatResponse(false, 'Не удалось создать задачу I2I');
 
-                const creditsLeft = await deductCredits(chatId, 4, env, monolith);
+                const creditsLeft = i2iCost > 0 ? await deductCredits(chatId, i2iCost, env, monolith) : null;
                 return formatResponse(true, null, creditsLeft, { type: 'image_task', content: taskId });
             } else if (modelInfo.config.SERVICE === 'WORKERS_AI') {
-                imageResult = await callWorkersAIWeb(modelInfo.config, prompt, env, refImage);
+                // callWorkersAIImg2Img(config, prompt, env, refImage)
+                imageResult = await callWorkersAIWeb(modelInfo.config, prompt, env, refBase64);
             } else {
-                imageResult = await modelInfo.config.FUNCTION(modelInfo.config, prompt, env, refImage);
+                // Сигнатура i2i-функций модели: (config, prompt, imageBase64, envData, width, height)
+                // см. callGeminiImage2Image (worker.js) и вызов в едином блоке ниже
+                imageResult = await modelInfo.config.FUNCTION(modelInfo.config, prompt, refBase64, env, 1024, 1024);
             }
         } catch (e) {
             console.error("[WebHandler] I2I error:", e.message);
             return formatResponse(false, "Ошибка I2I: " + e.message);
         }
 
-        const creditsLeft = await deductCredits(chatId, 4, env, monolith);
+        const creditsLeft = i2iCost > 0 ? await deductCredits(chatId, i2iCost, env, monolith) : null;
         return formatImageResult(imageResult, creditsLeft, uploadBase64ImageToPublicUrl, env, chatId, 'I2I');
     }
 
@@ -1113,8 +1125,13 @@ async function handleImage(auth, payload, env, monolith) {
         } else if (isI2I) {
             // I2I: WORKERS_AI, Pollinations, BotHub
             const refImage = payload.reference_images[0];
+            // Клиент присылает data URL — отрезаем префикс до base64
+            let refBase64 = refImage;
+            if (typeof refBase64 === 'string' && refBase64.includes(',')) {
+                refBase64 = refBase64.split(',')[1];
+            }
             if (modelInfo.config.SERVICE === 'WORKERS_AI') {
-                imageResult = await callWorkersAIWeb(modelInfo.config, prompt, env, refImage);
+                imageResult = await callWorkersAIWeb(modelInfo.config, prompt, env, refBase64);
             } else {
                 // Pollinations, BotHub — (config, prompt, imageBase64, envData, width, height)
                 let imageBase64 = refImage;
