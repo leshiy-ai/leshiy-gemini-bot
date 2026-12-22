@@ -201,7 +201,7 @@ const AI_MODELS = {
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'AI_RUN'
     },
-    // ✅ [Текст в Изображение - /create]
+    // ✅ [Текст в Изображение]
     TEXT_TO_IMAGE_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
@@ -214,7 +214,7 @@ const AI_MODELS = {
     FREE_TO_T2I_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
-        MODEL: '@cf/black-forest-labs/flux-1-schnell', 
+        MODEL: '@cf/black-forest-labs/flux-2-klein-9b', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
     },
