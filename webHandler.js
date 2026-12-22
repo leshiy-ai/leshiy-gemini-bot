@@ -452,11 +452,16 @@ async function callWorkersAIWeb(config, ...args) {
     // === TEXT → IMAGE ===
     if (config.FUNCTION.name === 'callWorkersAITextToImage') {
         const [prompt, env] = args;
-        const result = await callCloudflareRestAPI(modelName, {
-            prompt: prompt + ', photorealistic, cinematic light, detailed background',
-            num_steps: 10,
-            negative_prompt: 'blurry, low quality, worst quality, deformed, mutated, cropped, text, signature, low detail',
-        }, env);
+        const payloadParams = {
+            prompt: prompt + ', photorealistic, cinematic light, detailed background'
+        };
+        // Новые модели flux-* не принимают num_steps и negative_prompt
+        const isFlux = modelName.includes('flux');
+        if (!isFlux) {
+            payloadParams.num_steps = 10;
+            payloadParams.negative_prompt = 'blurry, low quality, worst quality, deformed, mutated, cropped, text, signature, low detail';
+        }
+        const result = await callCloudflareRestAPI(modelName, payloadParams, env);
         // Возвращаем бинарный результат (изображение)
         if (result.binary) return result.data;
         // Cloudflare иногда возвращает JSON с base64 вместо бинарника

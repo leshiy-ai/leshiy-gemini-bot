@@ -5545,9 +5545,14 @@ async function callWorkersAITextToImage(config, prompt, envData) {
     // Параметры для модели
     const inputs = {
         prompt: finalPrompt,
-        num_steps: 10,
-        negative_prompt: "blurry, low quality, worst quality, deformed, mutated, cropped, text, signature, low detail",
     };
+
+    // Новые модели flux-* не принимают num_steps и negative_prompt
+    const isFlux = MODEL_NAME.includes('flux');
+    if (!isFlux) {
+        inputs.num_steps = 10;
+        inputs.negative_prompt = "blurry, low quality, worst quality, deformed, mutated, cropped, text, signature, low detail";
+    }
 
     let apiResponse;
     try {
