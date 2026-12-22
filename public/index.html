@@ -108,6 +108,7 @@
             <div class="sub-divider"></div>
             <span class="sub-label" id="chatPriceLabel" style="color:var(--free)">&#10003; Бесплатно</span>
             <div style="flex:1"></div>
+            <button class="clear-chat-btn" id="clearChatBtn" onclick="resetChat()" title="Очистить чат" aria-label="Очистить чат">🗑</button>
         </div>
         <div class="sub-header wrap-allowed" id="subImage">
             <div id="imageSubModes"></div>
@@ -8593,6 +8594,17 @@
         chatArea.innerHTML = '';
         welcomeScreen.style.display = 'flex';
         showToast('Состояние сброшено', 'info');
+    }
+    // Кнопка 🗑 в саб-хедере чата: сброс на приветственный экран «Привет! Я Пиксель»
+    function resetChat() {
+        chatHistory = [];
+        chatArea.innerHTML = '';
+        welcomeScreen.style.display = 'flex';
+        if (typeof userInput !== 'undefined' && userInput.value) {
+            userInput.value = '';
+            autoResize(userInput);
+        }
+        showToast('Чат очищен', 'success');
     }
 
     // ---- ОЧИСТКА ЧАТА С ВОЗВРАТОМ НА ГЛАВНУЮ ----

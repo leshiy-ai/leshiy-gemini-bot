@@ -238,7 +238,30 @@ body {
 
 .sub-divider { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; }
 .sub-label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-#clearChatBtn:hover { color: var(--accent) !important; }
+/* Кнопка сброса чата (корзина) в саб-хедере чата */
+.clear-chat-btn {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    transition: all var(--transition);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+.clear-chat-btn:hover {
+    border-color: var(--danger);
+    color: var(--danger);
+    background: rgba(239, 68, 68, 0.1);
+}
+#clearChatBtn:hover { color: var(--danger) !important; }
 
 /* Params area inside panels */
 #imageParamsArea, #videoParamsArea {
