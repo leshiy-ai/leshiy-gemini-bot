@@ -5374,6 +5374,47 @@
         }
     }
 
+    // ---- ПОДСВЕТКА КНОПКИ ОТПРАВКИ ----
+    // Активна, когда для текущего режима/подрежима всё готово:
+    // промпт там, где он нужен, и обязательные файлы-референсы.
+    // В режимах-инструментах (распознавание, поворот, ресайз, конвертация,
+    // стоп-кадр, озвучка записи) промпт НЕ нужен — достаточно файла.
+    function updateSendButton() {
+        if (isProcessing) { sendBtn.disabled = true; return; }
+        const text = userInput.value.trim();
+        let ready = false;
+        if (currentMode === 'chat') {
+            ready = !!text || chatAttachments.length > 0;
+        } else if (currentMode === 'image') {
+            const sm = selected.imageSubMode;
+            if (sm === 'recognition') ready = !!recognitionImageBase64;
+            else if (sm === 'rotate') ready = !!rotateImageBase64;
+            else if (sm === 'resize') ready = !!resizeImageBase64;
+            else if (sm === 'convert') ready = !!convertImageBase64;
+            else ready = !!text; // generate — нужен промпт (референсы опциональны)
+        } else if (currentMode === 'video') {
+            const sm = selected.videoSubMode;
+            if (sm === 'recognition') ready = !!recognitionVideoBase64;
+            else if (sm === 'rotate') ready = !!videoRotateBase64;
+            else if (sm === 'resize') ready = !!videoResizeBase64;
+            else if (sm === 'convert') ready = !!convertImageBase64;
+            else if (sm === 'stopframe') ready = !!stopFrameBase64;
+            else if (sm === 'i2v') ready = !!text && !!videoRefs.image;
+            else if (sm === 'v2v') ready = !!text && !!videoRefs.video && !!videoRefs.image_v2v;
+            else if (sm === 'a2v') ready = !!text && !!videoRefs.audio && !!videoRefs.image_a2v;
+            else ready = !!text; // t2v — только промпт
+        } else if (currentMode === 'audio') {
+            const sm = selected.audioSubMode;
+            if (sm === 'convert') ready = !!convertImageBase64 && convertFileCategory === 'audio';
+            else if (sm === 'voice_clone') ready = !!voiceCloneSample;
+            else ready = !!text; // tts и stt (пока загрузка файла в stt не подключена)
+        }
+        sendBtn.disabled = !ready;
+    }
+    userInput.addEventListener('input', updateSendButton);
+    // Файлы-референсы меняются напрямую в переменных — опрашиваем состояние
+    setInterval(updateSendButton, 300);
+
     async function sendChat(text) {
         isProcessing = true;
         sendBtn.disabled = true;
