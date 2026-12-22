@@ -1,6 +1,10 @@
 {
   "name": "leshiy-gemini-bot",
   "version": "5.1.0",
+  "scripts": {
+    "dev": "node dev/local-server.js",
+    "start": "node dev/local-server.js"
+  },
   "dependencies": {
     "ydb-sdk": "^3.9.0",
     "node-fetch": "^2.7.0",

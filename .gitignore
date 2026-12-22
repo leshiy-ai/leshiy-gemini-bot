@@ -4,6 +4,10 @@ npm-debug.log
 
 # Env
 .env
+.env.local
+
+# Local dev server (не деплоится, запускается вручную npm run dev)
+dev/
 
 # Logs
 *.log
