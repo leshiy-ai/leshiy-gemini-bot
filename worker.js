@@ -214,7 +214,7 @@ const AI_MODELS = {
     FREE_TO_T2I_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAITextToImage,
-        MODEL: '@cf/black-forest-labs/flux-2-klein-9b', 
+        MODEL: '@cf/leonardo/phoenix-1.0', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
     },
