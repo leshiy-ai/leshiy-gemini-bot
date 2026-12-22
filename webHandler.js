@@ -3839,29 +3839,35 @@ function getTopupPackages() {
 // ============================================================
 
 /**
- * Проверяет подпись (sig) уведомления от VK.
+ * Проверяет подпись (sig) уведомления от VK или OK.
  * sig = md5( concat( sort_params( param_name=value ) ) + secret ) )
- * Где secret = md5( access_token + app_secret ) для серверного метода
- * или просто app_secret для клиентских уведомлений.
- * Для простоты: secret = VK_APP_SECRET (указывается в настройках приложения).
+ *
+ * 🔑 VK и OK используют РАЗНЫЕ секретные ключи:
+ *   - VK: VK_SECURE_KEY (защищённый ключ) или VK_APP_SECRET (секрет приложения)
+ *   - OK: OK_PAYMENT_SECRET_KEY (секретный ключ OK для платежей)
+ *
+ * env._paymentPlatform = 'ok' | 'vk' — какой ключ использовать.
+ *
+ * Для _test уведомлений подпись пропускается (тестовый режим).
  */
 function verifyVKSignature(params, appSecret, rawBody, env) {
-    // 🔑 Определяем платформу: OK шлёт site=OK в body, VK — не шлёт site.
-    // OK использует ТОТ ЖЕ callback URL /vk-payment-callback, но с другим ключом.
-    const platform = (env && env._paymentPlatform)
-                  || ((params.site === 'OK' || params.site === 'ok') ? 'ok' : 'vk');
+    const platform = (env && env._paymentPlatform) || 'vk';
     const logPrefix = platform === 'ok' ? '[OK-Payment]' : '[VK-Payment]';
 
-    const secureKey = process.env.VK_SECURE_KEY || '';
-    const fallbackSecret = appSecret || process.env.VK_APP_SECRET || '';
-    const okSecret = process.env.OK_PAYMENT_SECRET_KEY || process.env.OK_SECRET_KEY || '';
+    // Выбираем секретный ключ в зависимости от платформы
+    let secretKey = '';
+    if (platform === 'ok') {
+        secretKey = process.env.OK_PAYMENT_SECRET_KEY || '';
+    } else {
+        secretKey = process.env.VK_SECURE_KEY || process.env.VK_APP_SECRET || appSecret || '';
+    }
 
-    if (!secureKey && !fallbackSecret && !okSecret) {
-        console.warn(logPrefix + ' No secret keys set — skipping signature verification');
+    if (!secretKey) {
+        console.warn(logPrefix + ' secret key not set — skipping signature verification');
         return true;
     }
 
-    const sig = params.sig || params.signature;
+    const sig = params.sig;
     if (!sig) return false;
 
     // 🔑 VK/OK считают подпись по СЫРЫМ (URL-encoded) значениям, как они пришли в запросе.
@@ -3880,61 +3886,34 @@ function verifyVKSignature(params, appSecret, rawBody, env) {
         });
     }
 
-    const sortedKeys = Object.keys(paramsToUse).filter(k => k !== 'sig' && k !== 'signature').sort();
+    const sortedKeys = Object.keys(paramsToUse).filter(k => k !== 'sig').sort();
     const concat = sortedKeys.map(k => `${k}=${paramsToUse[k]}`).join('');
     const crypto = require('crypto');
+    const expectedSig = crypto.createHash('md5').update(concat + secretKey).digest('hex');
 
-    // 🔑 Для OK: пробуем OK_PAYMENT_SECRET_KEY (если задан)
-    if (platform === 'ok' && okSecret) {
-        const sigWithOk = crypto.createHash('md5').update(concat + okSecret).digest('hex');
-        if (sigWithOk === sig) {
-            console.log(logPrefix + ' Signature OK (OK_PAYMENT_SECRET_KEY)');
-            return true;
-        }
-        console.log(logPrefix + ' OK_PAYMENT_SECRET_KEY mismatch: expected=' + sigWithOk.substring(0, 16) + '...');
-    }
-
-    // Пробуем secure_key (правильный для VK платежей)
-    if (secureKey) {
-        const sigWithSecure = crypto.createHash('md5').update(concat + secureKey).digest('hex');
-        if (sigWithSecure === sig) {
-            console.log('[VK-Payment] Signature OK (VK_SECURE_KEY)');
-            return true;
-        }
-        console.log('[VK-Payment] VK_SECURE_KEY mismatch: expected=' + sigWithSecure.substring(0, 16) + '...');
-    }
-
-    // Fallback: пробуем app_secret (неправильный, но вдруг пользователь положил туда secure_key)
-    if (fallbackSecret) {
-        const sigWithFallback = crypto.createHash('md5').update(concat + fallbackSecret).digest('hex');
-        if (sigWithFallback === sig) {
-            console.log('[VK-Payment] Signature OK (VK_APP_SECRET — contains secure_key)');
-            return true;
-        }
-        console.log('[VK-Payment] VK_APP_SECRET mismatch: expected=' + sigWithFallback.substring(0, 16) + '...');
-    }
-
-    console.error('[VK-Payment] Invalid signature. Neither VK_SECURE_KEY nor VK_APP_SECRET matches.');
-    console.log('[VK-Payment]   got sig   :', sig);
-    console.log('[VK-Payment]   concat    :', concat.substring(0, 300));
-    console.log('[VK-Payment]   secure_key len:', secureKey.length, '| app_secret len:', fallbackSecret.length);
-    console.log('[VK-Payment] Проверьте: dev.vk.com → Платежи → Защищённый ключ → добавить в GitHub Secrets как VK_SECURE_KEY');
-
-    // 🔑 ТЕСТОВЫЙ РЕЖИМ: для _test уведомлений (get_item_test, order_status_change_test)
-    // VK шлёт тестовые платежи тестировщикам. Пропускаем подпись, чтобы протестировать флоу.
-    // Для боевых уведомлений (без _test) подпись проверяется строго.
-    const notificationType = paramsToUse.notification_type || '';
-    if (notificationType.endsWith('_test')) {
-        console.warn('[VK-Payment] TEST mode: skipping signature verification for ' + notificationType);
+    if (expectedSig === sig) {
+        console.log(logPrefix + ' Signature OK (' + (platform === 'ok' ? 'OK' : 'VK') + ')');
         return true;
     }
 
+    // 🔑 ТЕСТОВЫЙ РЕЖИМ: для _test уведомлений пропускаем подпись
+    const notificationType = paramsToUse.notification_type || '';
+    if (notificationType.endsWith('_test')) {
+        console.warn(logPrefix + ' TEST mode: skipping signature verification for ' + notificationType);
+        console.warn(logPrefix + '   secret_key len: ' + secretKey.length + ', first 4: "' + secretKey.substring(0, 4) + '"');
+        return true;
+    }
+
+    console.error(logPrefix + ' Invalid signature. Key=' + (platform === 'ok' ? 'OK_PAYMENT_SECRET_KEY' : 'VK_SECURE_KEY/VK_APP_SECRET') + ' len=' + secretKey.length);
+    console.log(logPrefix + '   got sig   :', sig);
+    console.log(logPrefix + '   expected  :', expectedSig);
+    console.log(logPrefix + '   concat    :', concat.substring(0, 300));
     return false;
 }
 
 /**
- * VK get_item notification — возвращает информацию о товаре.
- * VK отправляет это перед показом окна покупки.
+ * VK/OK get_item notification — возвращает информацию о товаре.
+ * VK/OK отправляет это перед показом окна покупки.
  *
  * Ответ: { response: { title, price, photo_url, item_id, expiration } }
  */
@@ -3942,20 +3921,21 @@ async function handleVKGetItem(params, env, rawBody) {
     const item = params.item; // package_id из фронтенда (pkg.id)
     const userId = params.user_id;
     const appId = params.app_id;
+    const platform = (env && env._paymentPlatform) || 'vk';
+    const logPrefix = platform === 'ok' ? '[OK-Payment]' : '[VK-Payment]';
 
-    console.log(`[VK-Payment] get_item: item=${item} user_id=${userId} app_id=${appId}`);
+    console.log(logPrefix + ' get_item: item=' + item + ' user_id=' + userId + ' app_id=' + appId);
 
-    // Проверяем подпись (если VK_APP_SECRET задан)
-    const appSecret = env.VK_APP_SECRET || '';
-    if (!verifyVKSignature(params, appSecret, rawBody, env)) {
-        console.error('[VK-Payment] Invalid signature for get_item');
+    // Проверяем подпись
+    if (!verifyVKSignature(params, null, rawBody, env)) {
+        console.error(logPrefix + ' Invalid signature for get_item');
         return { error: { error_code: 10, error_msg: 'Invalid signature', critical: true } };
     }
 
     // Находим пакет по item id
     const pkg = WEB_TOPUP_PACKAGES.find(p => p.id === item);
     if (!pkg) {
-        console.error('[VK-Payment] Unknown item:', item);
+        console.error(logPrefix + ' Unknown item:', item);
         return { error: { error_code: 20, error_msg: 'Item not found', critical: true } };
     }
 
@@ -3964,7 +3944,7 @@ async function handleVKGetItem(params, env, rawBody) {
     return {
         response: {
             title: `${pkg.credits} Кредитов Pixel-AI`,
-            price: pkg.votes, // Цена в голосах VK
+            price: pkg.votes, // Цена в голосах VK / ОКах
             photo_url: `${cdn}/qr-code_geminiai_tg_bot.jpg`,
             item_id: pkg.id,
             expiration: 3600 // Кешируем на 1 час
@@ -3973,8 +3953,8 @@ async function handleVKGetItem(params, env, rawBody) {
 }
 
 /**
- * VK order_status_change notification — зачисление товара или возврат.
- * VK отправляет это после подтверждения оплаты пользователем.
+ * VK/OK order_status_change notification — зачисление товара или возврат.
+ * VK/OK отправляет это после подтверждения оплаты пользователем.
  *
  * При status=chargeable: зачисляем кредиты, отвечаем { response: { order_id, app_order_id } }
  * При status=refunded: отнимаем кредиты
@@ -3985,26 +3965,25 @@ async function handleVKOrderStatusChange(params, env, rawBody) {
     const item = params.item; // package_id
     const userId = params.user_id;
     const receiverId = params.receiver_id;
+    const platform = (env && env._paymentPlatform) || 'vk';
+    const logPrefix = platform === 'ok' ? '[OK-Payment]' : '[VK-Payment]';
 
-    console.log(`[VK-Payment] order_status_change: order_id=${orderId} status=${status} item=${item} user_id=${userId}`);
+    console.log(logPrefix + ' order_status_change: order_id=' + orderId + ' status=' + status + ' item=' + item + ' user_id=' + userId);
 
     // Проверяем подпись
-    const appSecret = env.VK_APP_SECRET || '';
-    if (!verifyVKSignature(params, appSecret, rawBody, env)) {
-        console.error('[VK-Payment] Invalid signature for order_status_change');
+    if (!verifyVKSignature(params, null, rawBody, env)) {
+        console.error(logPrefix + ' Invalid signature for order_status_change');
         return { error: { error_code: 10, error_msg: 'Invalid signature', critical: true } };
     }
 
     // Находим пакет
     const pkg = WEB_TOPUP_PACKAGES.find(p => p.id === item);
     if (!pkg) {
-        console.error('[VK-Payment] Unknown item in order_status_change:', item);
+        console.error(logPrefix + ' Unknown item in order_status_change:', item);
         return { error: { error_code: 20, error_msg: 'Item not found', critical: true } };
     }
 
     // 🔑 Для OK chatId имеет префикс 'ok_', для VK — без префикса
-    const platform = (env && env._paymentPlatform)
-                  || ((params.site === 'OK' || params.site === 'ok') ? 'ok' : 'vk');
     const chatId = platform === 'ok' ? ('ok_' + String(userId)) : String(userId);
     const txKey = platform === 'ok' ? `ok_order_${orderId}` : `vk_order_${orderId}`;
     const curName = platform === 'ok' ? 'ОКи' : 'голоса';
@@ -4017,7 +3996,7 @@ async function handleVKOrderStatusChange(params, env, rawBody) {
                 if (existingTx) {
                     const tx = JSON.parse(existingTx);
                     if (tx.status === 'confirmed') {
-                        console.log(`[VK-Payment] Order ${orderId} already confirmed, returning existing app_order_id=${tx.app_order_id}`);
+                        console.log(logPrefix + ' Order ' + orderId + ' already confirmed, returning existing app_order_id=' + tx.app_order_id);
                         return {
                             response: {
                                 order_id: orderId,
@@ -4053,7 +4032,7 @@ async function handleVKOrderStatusChange(params, env, rawBody) {
                     createdAt: Date.now()
                 }), { expirationTtl: 86400 * 30 }); // Храним 30 дней
 
-                console.log(`[${platform === 'ok' ? 'OK-Payment' : 'VK-Payment'}] Credits added: +${pkg.credits}¢ for user ${chatId}, new balance: ${newBalance}`);
+                console.log(logPrefix + ' Credits added: +' + pkg.credits + '¢ for user ' + chatId + ', new balance: ' + newBalance);
 
                 return {
                     response: {
@@ -4063,7 +4042,7 @@ async function handleVKOrderStatusChange(params, env, rawBody) {
                 };
             }
         } catch (e) {
-            console.error('[VK-Payment] Error processing chargeable order:', e.message, e.stack);
+            console.error(logPrefix + ' Error processing chargeable order:', e.message, e.stack);
             return { error: { error_code: 100, error_msg: 'Internal error', critical: true } };
         }
     }
@@ -4098,225 +4077,17 @@ async function handleVKOrderStatusChange(params, env, rawBody) {
                     tx.status = 'refunded';
                     await env.LAST_PHOTO_STORAGE.put(txKey, JSON.stringify(tx), { expirationTtl: 86400 * 30 });
 
-                    console.log(`[${platform === 'ok' ? 'OK-Payment' : 'VK-Payment'}] Refund: -${pkg.credits}¢ for user ${chatId}, new balance: ${newBalance}`);
+                    console.log(logPrefix + ' Refund: -' + pkg.credits + '¢ for user ' + chatId + ', new balance: ' + newBalance);
                 }
             }
         } catch (e) {
-            console.error('[VK-Payment] Error processing refund:', e.message, e.stack);
+            console.error(logPrefix + ' Error processing refund:', e.message, e.stack);
             return { error: { error_code: 100, error_msg: 'Internal error', critical: true } };
         }
     }
 
     // Неизвестный статус
     return { error: { error_code: 100, error_msg: `Unknown status: ${status}`, critical: true } };
-}
-
-
-// ============================================================
-// 💎 OK PAYMENTS (Одноклассники)
-// ============================================================
-// OK шлёт на callback URL JSON с методом:
-//   method=checkout.create → вернуть URL для оплаты
-//   method=transaction.confirm → зачислить
-//   method=transaction.refund → вернуть
-//
-// Подпись: sig = md5(params + secret_key)
-// params сортируются по алфавиту, конкатятся как key=value
-// Без URL-decode (как в VK).
-function verifyOKSignature(params, rawBody) {
-    const secretKey = process.env.OK_PAYMENT_SECRET_KEY || process.env.OK_SECRET_KEY || '';
-    if (!secretKey) {
-        console.warn('[OK-Payment] OK_PAYMENT_SECRET_KEY not set — skipping signature verification');
-        return true;
-    }
-
-    const sig = params.sig || params.signature;
-    if (!sig) return false;
-
-    // Парсим rawBody БЕЗ декодирования (как в VK)
-    let paramsToUse = params;
-    if (rawBody) {
-        paramsToUse = {};
-        rawBody.split('&').forEach(pair => {
-            const eqIdx = pair.indexOf('=');
-            if (eqIdx === -1) {
-                paramsToUse[pair] = '';
-            } else {
-                const key = pair.substring(0, eqIdx);
-                const val = pair.substring(eqIdx + 1);
-                paramsToUse[key] = val;
-            }
-        });
-    }
-
-    const sortedKeys = Object.keys(paramsToUse).filter(k => k !== 'sig' && k !== 'signature').sort();
-    const concat = sortedKeys.map(k => `${k}=${paramsToUse[k]}`).join('');
-    const crypto = require('crypto');
-    const expectedSig = crypto.createHash('md5').update(concat + secretKey).digest('hex');
-
-    if (expectedSig !== sig) {
-        console.log('[OK-Payment] Signature mismatch:');
-        console.log('[OK-Payment]   expected:', expectedSig);
-        console.log('[OK-Payment]   got     :', sig);
-        console.log('[OK-Payment]   concat  :', concat.substring(0, 300));
-        return false;
-    }
-    console.log('[OK-Payment] Signature OK');
-    return true;
-}
-
-async function handleOKPayment(params, env, rawBody) {
-    const method = params.method;
-
-    // Для тестовых запросов (sandbox) пропускаем подпись
-    const isTest = params.sandbox === 'true' || params.sandbox === '1';
-    if (!isTest && !verifyOKSignature(params, rawBody)) {
-        console.error('[OK-Payment] Invalid signature');
-        return { error: { error_code: 10, error_msg: 'Invalid signature', critical: true } };
-    }
-    if (isTest) {
-        console.warn('[OK-Payment] TEST mode: skipping signature verification');
-    }
-
-    // ===== checkout.create — OK хочет URL/данные для оплаты =====
-    if (method === 'checkout.create') {
-        const productCode = params.product_code;
-        const userId = params.uid;
-        const productPrice = parseInt(params.product_price || '0');
-
-        // Находим пакет по product_code (используем те же ID что и для VK)
-        const pkg = WEB_TOPUP_PACKAGES.find(p => p.id === productCode);
-        if (!pkg) {
-            console.error('[OK-Payment] Unknown product_code:', productCode);
-            return {
-                success: false,
-                error: 'product_not_found',
-                error_description: 'Unknown product: ' + productCode
-            };
-        }
-
-        // Проверяем цену (OK присылает её, должна совпасть с нашей)
-        const expectedPrice = pkg.rub * 100; // OK цена в копейках
-        if (productPrice !== expectedPrice) {
-            console.error('[OK-Payment] Price mismatch: expected=' + expectedPrice + ' got=' + productPrice);
-            return {
-                success: false,
-                error: 'price_mismatch',
-                error_description: 'Expected ' + expectedPrice + ', got ' + productPrice
-            };
-        }
-
-        // OK хочет URL на оплату. Но в Mini App OK (iframe) мы уже внутри,
-        // и оплата идёт через OK API напрямую. Возвращаем success=true.
-        return {
-            success: true,
-            product_id: pkg.id,
-            product_code: pkg.id,
-            product_name: pkg.label,
-            amount: productPrice,
-            currency: 'OK'
-        };
-    }
-
-    // ===== transaction.confirm — оплата подтверждена, зачисляем =====
-    if (method === 'transaction.confirm') {
-        const transactionId = params.transaction_id;
-        const userId = params.uid;
-        const productCode = params.product_code;
-
-        console.log(`[OK-Payment] transaction.confirm: tx=${transactionId} user=${userId} product=${productCode}`);
-
-        const pkg = WEB_TOPUP_PACKAGES.find(p => p.id === productCode);
-        if (!pkg) {
-            console.error('[OK-Payment] Unknown product_code in confirm:', productCode);
-            return { success: false, error: 'product_not_found' };
-        }
-
-        const chatId = 'ok_' + String(userId);
-        const txKey = `ok_order_${transactionId}`;
-
-        try {
-            if (env.LAST_PHOTO_STORAGE) {
-                // Проверяем, не зачисляли ли уже
-                const existingTx = await env.LAST_PHOTO_STORAGE.get(txKey);
-                if (existingTx) {
-                    console.log('[OK-Payment] Transaction already confirmed:', transactionId);
-                    return { success: true, transaction_id: transactionId };
-                }
-
-                // Зачисляем кредиты
-                const balanceKey = chatId + '_credit_balance';
-                let currentBalance = 0;
-                const balanceStr = await env.LAST_PHOTO_STORAGE.get(balanceKey);
-                if (balanceStr) currentBalance = parseInt(balanceStr) || 0;
-                const newBalance = currentBalance + pkg.credits;
-                await env.LAST_PHOTO_STORAGE.put(balanceKey, String(newBalance), { expirationTtl: 86400 * 365 });
-
-                await logCreditTransaction(chatId, pkg.credits, 'purchase', env,
-                    `Покупка через OK: ${pkg.credits}¢ (${pkg.rub}₽)`);
-
-                await env.LAST_PHOTO_STORAGE.put(txKey, JSON.stringify({
-                    transaction_id: transactionId,
-                    chatId: chatId,
-                    item: productCode,
-                    credits: pkg.credits,
-                    method: 'ok_payment',
-                    status: 'confirmed',
-                    createdAt: Date.now()
-                }), { expirationTtl: 86400 * 30 });
-
-                console.log(`[OK-Payment] Credits added: +${pkg.credits}¢ for OK user ${chatId}, new balance: ${newBalance}`);
-                return { success: true, transaction_id: transactionId };
-            }
-        } catch (e) {
-            console.error('[OK-Payment] Error processing transaction.confirm:', e.message, e.stack);
-            return { success: false, error: 'internal_error' };
-        }
-    }
-
-    // ===== transaction.refund — возврат =====
-    if (method === 'transaction.refund') {
-        const transactionId = params.transaction_id;
-        const productCode = params.product_code;
-
-        const pkg = WEB_TOPUP_PACKAGES.find(p => p.id === productCode);
-        if (!pkg) return { success: false, error: 'product_not_found' };
-
-        const chatId = 'ok_' + String(params.uid);
-        const txKey = `ok_order_${transactionId}`;
-
-        try {
-            if (env.LAST_PHOTO_STORAGE) {
-                const existingTx = await env.LAST_PHOTO_STORAGE.get(txKey);
-                if (existingTx) {
-                    const tx = JSON.parse(existingTx);
-                    if (tx.status !== 'refunded') {
-                        const balanceKey = chatId + '_credit_balance';
-                        let currentBalance = 0;
-                        const balanceStr = await env.LAST_PHOTO_STORAGE.get(balanceKey);
-                        if (balanceStr) currentBalance = parseInt(balanceStr) || 0;
-                        const newBalance = Math.max(0, currentBalance - pkg.credits);
-                        await env.LAST_PHOTO_STORAGE.put(balanceKey, String(newBalance), { expirationTtl: 86400 * 365 });
-
-                        await logCreditTransaction(chatId, -pkg.credits, 'refund', env,
-                            `Возврат OK: -${pkg.credits}¢ (tx ${transactionId})`);
-
-                        tx.status = 'refunded';
-                        await env.LAST_PHOTO_STORAGE.put(txKey, JSON.stringify(tx), { expirationTtl: 86400 * 30 });
-                        console.log(`[OK-Payment] Refund: -${pkg.credits}¢ for OK user ${chatId}`);
-                    }
-                }
-                return { success: true, transaction_id: transactionId };
-            }
-        } catch (e) {
-            console.error('[OK-Payment] Error processing refund:', e.message, e.stack);
-            return { success: false, error: 'internal_error' };
-        }
-    }
-
-    // Неизвестный метод
-    console.error('[OK-Payment] Unknown method:', method);
-    return { success: false, error: 'unknown_method', error_description: 'Method: ' + method };
 }
 
 // ============================================================
@@ -4407,5 +4178,4 @@ function formatResponse(success, error = null, creditsLeft = null, data = null) 
 
 // Экспорт VK payment handlers для index.js
 module.exports.handleVKGetItem = handleVKGetItem;
-module.exports.handleOKPayment = handleOKPayment;
 module.exports.handleVKOrderStatusChange = handleVKOrderStatusChange;

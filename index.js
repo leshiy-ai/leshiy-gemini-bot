@@ -97,13 +97,6 @@ const monolithContext = {
     AI_MODEL_MENU_CONFIG: worker.AI_MODEL_MENU_CONFIG,
     extractAndCleanModelResponse: worker.extractAndCleanModelResponse,
     syncS3Chat: worker.syncS3Chat,
-    loadS3ChatHistory: worker.loadS3ChatHistory,
-    clearS3ChatHistory: worker.clearS3ChatHistory,
-    loadChatIndex: worker.loadChatIndex,
-    saveChatIndex: worker.saveChatIndex,
-    createS3Chat: worker.createS3Chat,
-    deleteS3Chat: worker.deleteS3Chat,
-    renameS3Chat: worker.renameS3Chat,
     uploadBase64ImageToPublicUrl: worker.uploadBase64ImageToPublicUrl,
     createTaskKieAi: worker.createTaskKieAi,
     getKieAiTaskResultForWeb: worker.getKieAiTaskResultForWeb,
@@ -111,79 +104,20 @@ const monolithContext = {
 
 module.exports.handler = async (event, context) => {
     // ==========================================
-    // 0. ОПРЕДЕЛЕНИЕ РЕАЛЬНОГО ПУТИ (до любой обработки)
+    // 1. РАЗДАЧА ФРОНТЕНДА (HTML/CSS/JS)
     // ==========================================
-    // 🔑 event.path содержит ПАТТЕРН маршрута шлюза ('/{proxy+}'), а НЕ реальный URL.
-    // Реальный URL — в event.url или в заголовке x-envoy-original-path.
-    // Для GET-запросов OK на /ok-payment-callback шлюз может отдать event.path='/'.
-    // Поэтому проверяем ВСЕ источники ДО того, как HTML-обработчик перехватит запрос.
     let requestPath = event.path || '/';
     if (requestPath.startsWith('http')) {
         try { requestPath = new URL(requestPath).pathname; } catch(e) {}
     }
-    // Извлекаем реальный путь из всех возможных источников
-    let _realPath = '';
-    // 1. Заголовок шлюза (без query string)
-    if (event.headers) {
-        _realPath = event.headers['x-envoy-original-path'] || event.headers['X-Envoy-Original-Path'] || '';
+    if ((!requestPath || requestPath === '/') && event.headers) {
+        const origPath = event.headers['x-envoy-original-path'] || event.headers['X-Envoy-Original-Path'];
+        if (origPath) requestPath = origPath;
     }
-    // 2. event.url (полный URL или относительный с query string)
-    if (!_realPath && event.url) {
-        try {
-            // event.url может быть относительным (/ok-payment-callback?...) или полным (https://...)
-            const _urlStr = event.url;
-            if (_urlStr.startsWith('http')) {
-                _realPath = new URL(_urlStr).pathname;
-            } else {
-                // Относительный URL — берём часть до '?'
-                _realPath = _urlStr.split('?')[0];
-            }
-        } catch(e) {}
+    if (event.url && (!requestPath || requestPath === '/')) {
+        try { requestPath = new URL(event.url).pathname; } catch(e) {}
     }
-    // 3. requestPath если он не паттерн и не '/'
-    if (!_realPath && requestPath && requestPath !== '/' && requestPath.indexOf('{proxy+}') === -1) {
-        _realPath = requestPath;
-    }
-    // 4. Если requestPath = /{proxy+} — пробуем event.url
-    if ((!_realPath || _realPath.indexOf('{proxy+}') !== -1) && event.url) {
-        try {
-            const _urlStr = event.url;
-            if (_urlStr.startsWith('http')) {
-                _realPath = new URL(_urlStr).pathname;
-            } else {
-                _realPath = _urlStr.split('?')[0];
-            }
-        } catch(e) {}
-    }
-    // 5. Если ничего не нашли — используем requestPath
-    if (!_realPath) _realPath = requestPath || '/';
-
-    // Обновляем requestPath реальным путём (без query string)
-    if (_realPath && _realPath !== '/' && _realPath.indexOf('{proxy+}') === -1) {
-        requestPath = _realPath;
-    }
-
-    // 🔑 РАННЯЯ ОБРАБОТКА PAYMENT CALLBACKS — до HTML и статики
-    // OK шлёт GET на /ok-payment-callback, и если не обработать здесь,
-    // запрос попадёт в HTML-обработчик и вернёт index.html.
-    if (event.httpMethod === 'POST' || event.httpMethod === 'GET') {
-        const _isPaymentCallback = _realPath === '/vk-payment-callback'
-                                 || _realPath.endsWith('/vk-payment-callback')
-                                 || _realPath === '/ok-payment-callback'
-                                 || _realPath.endsWith('/ok-payment-callback');
-        if (_isPaymentCallback) {
-            console.log('[Payment] Early intercept: method=' + event.httpMethod + ' realPath=' + _realPath);
-            // Возвращаемся к блоку payment callbacks ниже, пропуская HTML/статику
-            // Для этого используем goto-like подход: устанавливаем флаг
-            event._isPaymentCallback = true;
-        }
-    }
-
-    // ==========================================
-    // 1. РАЗДАЧА ФРОНТЕНДА (HTML/CSS/JS)
-    // ==========================================
-    // Пропускаем HTML/статику если это payment callback
-    if (!event._isPaymentCallback) {
+    
     // Если зашли в корень сайта — отдаем HTML
     if (event.httpMethod === 'GET' && (requestPath === '/' || requestPath === '/index.html')) {
         try {
@@ -294,31 +228,30 @@ module.exports.handler = async (event, context) => {
             body: ''
         };
     }
-    } // end if (!event._isPaymentCallback)
 
     // ==========================================
-    // 3b. VK PAYMENT CALLBACK — обработка уведомлений от VK
+    // 3b. VK + OK PAYMENT CALLBACKS — обработка уведомлений о платежах
     // ==========================================
-    // VK отправляет POST на callback URL с параметрами: notification_type, item, order_id, status, sig и т.д.
+    // VK и OK отправляют POST на callback URL с параметрами:
+    //   notification_type, item, order_id, status, sig и т.д.
     // https://dev.vk.com/ru/api/payments/virtual-goods/vk
     //
-    // 🔑 ВАЖНО: event.path содержит ПАТТЕРН маршрута шлюза (например '/{proxy+}'),
-    // а НЕ реальный URL. Реальный URL — в заголовке x-envoy-original-path ИЛИ в event.url.
-    // 🔑 OK шлёт GET на /ok-payment-callback (для callbacks.payment — подтверждение оплаты),
-    // поэтому проверяем и POST и GET.
-    if (event.httpMethod === 'POST' || event.httpMethod === 'GET') {
-        // Используем _realPath определённый в начале handler
-        let _actualPath = _realPath;
+    // 🔑 ВАЖНО: event.path содержит ПАТТЕРН маршрута шлюза ('/{proxy+}'),
+    // а НЕ реальный URL. Реальный URL — в заголовке x-envoy-original-path.
+    if (event.httpMethod === 'POST') {
+        const _actualPath = (event.headers && (event.headers['x-envoy-original-path'] || event.headers['X-Envoy-Original-Path'])) || requestPath || '';
 
-        // 🔑 Логируем для отладки
-        console.log('[Routing] method=' + event.httpMethod + ' event.path=' + (event.path || '?') + ' _realPath=' + _realPath + ' event.url=' + (event.url || '?').substring(0, 150));
+        // Определяем платформу по пути callback
+        const _isVKCallback = _actualPath === '/vk-payment-callback' || _actualPath.endsWith('/vk-payment-callback');
+        const _isOKCallback = _actualPath === '/ok-payment-callback' || _actualPath.endsWith('/ok-payment-callback');
 
-        // ===== VK PAYMENT CALLBACK =====
-        if (_actualPath === '/vk-payment-callback' || _actualPath.endsWith('/vk-payment-callback')) {
+        if (_isVKCallback || _isOKCallback) {
+            const _logPrefix = _isOKCallback ? '[OK-Payment]' : '[VK-Payment]';
             try {
                 const rawBody = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : (event.body || '');
-                console.log('[VK-Payment] Callback received, actualPath=' + _actualPath + ', body:', rawBody.substring(0, 500));
+                console.log(_logPrefix + ' Callback received, actualPath=' + _actualPath + ', body:', rawBody.substring(0, 500));
 
+                // Парсим application/x-www-form-urlencoded
                 const params = {};
                 rawBody.split('&').forEach(pair => {
                     const [key, ...vals] = pair.split('=');
@@ -326,12 +259,7 @@ module.exports.handler = async (event, context) => {
                 });
 
                 const notificationType = params.notification_type;
-                console.log('[VK-Payment] notification_type:', notificationType, 'item:', params.item, 'order_id:', params.order_id);
-
-                // 🔑 OK Mini Apps шлют site=OK в body на ТОТ ЖЕ /vk-payment-callback.
-                // Определяем платформу для выбора секретного ключа в verifyVKSignature.
-                const _platform = (params.site === 'OK' || params.site === 'ok') ? 'ok' : 'vk';
-                if (_platform === 'ok') console.log('[VK-Payment] Detected OK platform (site=OK)');
+                console.log(_logPrefix + ' notification_type:', notificationType, 'item:', params.item, 'order_id:', params.order_id);
 
                 const env = {
                     ...process.env,
@@ -342,9 +270,11 @@ module.exports.handler = async (event, context) => {
                     runQuery,
                     filesDriver,
                     nodeCrypto,
-                    _paymentPlatform: _platform,
+                    // 🔑 Флаг платформы для выбора секретного ключа в verifyVKSignature
+                    _paymentPlatform: _isOKCallback ? 'ok' : 'vk',
                 };
 
+                // ===== get_item / get_item_test =====
                 if (notificationType === 'get_item' || notificationType === 'get_item_test') {
                     const result = await webHandler.handleVKGetItem(params, env, rawBody);
                     return {
@@ -354,6 +284,7 @@ module.exports.handler = async (event, context) => {
                     };
                 }
 
+                // ===== order_status_change / order_status_change_test =====
                 if (notificationType === 'order_status_change' || notificationType === 'order_status_change_test') {
                     const result = await webHandler.handleVKOrderStatusChange(params, env, rawBody);
                     return {
@@ -363,112 +294,15 @@ module.exports.handler = async (event, context) => {
                     };
                 }
 
-                console.error('[VK-Payment] Unknown notification_type:', notificationType);
+                // Неизвестный тип уведомления
+                console.error(_logPrefix + ' Unknown notification_type:', notificationType);
                 return {
                     statusCode: 200,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ error: { error_code: 100, error_msg: 'Unknown notification type', critical: true } })
                 };
             } catch (err) {
-                console.error('[VK-Payment] Callback error:', err.message, err.stack);
-                return {
-                    statusCode: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ error: { error_code: 100, error_msg: 'Internal server error', critical: true } })
-                };
-            }
-        }
-
-        // ===== OK PAYMENT CALLBACK (Одноклассники) =====
-        // https://dev.vk.com/ru/api/payments/virtual-goods/ok
-        // 🔑 OK шлёт GET на /ok-payment-callback с параметрами в query string
-        // (для callbacks.payment — подтверждение оплаты).
-        // Также OK шлёт POST на /ok-payment-callback для get_item/order_status_change.
-        if (_actualPath === '/ok-payment-callback' || _actualPath.endsWith('/ok-payment-callback')) {
-            try {
-                // 🔑 Для GET параметры в query string, для POST — в body.
-                // Собираем rawBody из обоих источников.
-                let rawBody = '';
-                if (event.httpMethod === 'GET') {
-                    // GET: параметры в event.queryString
-                    const _qs = event.queryString || event.queryParams || {};
-                    rawBody = Object.keys(_qs).map(k => k + '=' + encodeURIComponent(_qs[k])).join('&');
-                } else {
-                    rawBody = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : (event.body || '');
-                }
-                console.log('[OK-Payment] Callback received, method=' + event.httpMethod + ', actualPath=' + _actualPath + ', body:', rawBody.substring(0, 500));
-
-                // Парсим параметры (работает и для query string, и для form-urlencoded body)
-                const params = {};
-                if (event.httpMethod === 'GET' && (event.queryString || event.queryParams)) {
-                    // Уже распарсенные query параметры
-                    const _qs = event.queryString || event.queryParams;
-                    for (const k in _qs) params[k] = _qs[k];
-                } else {
-                    rawBody.split('&').forEach(pair => {
-                        const [key, ...vals] = pair.split('=');
-                        if (key) params[decodeURIComponent(key)] = decodeURIComponent(vals.join('='));
-                    });
-                }
-
-                const method = params.method;
-                const notificationType = params.notification_type;
-                console.log('[OK-Payment] method:', method, 'notification_type:', notificationType, 'product_code:', params.product_code, 'transaction_id:', params.transaction_id);
-
-                const env = {
-                    ...process.env,
-                    LAST_PHOTO_STORAGE: USER_DB_ADAPTER,
-                    BOT_LOGS_STORAGE: USER_DB_ADAPTER,
-                    FILES_DB: FILES_DB_ADAPTER,
-                    TypedValues,
-                    runQuery,
-                    filesDriver,
-                    nodeCrypto,
-                    _paymentPlatform: 'ok',
-                };
-
-                // 🔑 OK Mini Apps через vk-bridge используют VK-совместимый протокол:
-                // notification_type=get_item / order_status_change (с _test для тестов).
-                // Делегируем в VK-обработчики.
-                if (notificationType === 'get_item' || notificationType === 'get_item_test') {
-                    const result = await webHandler.handleVKGetItem(params, env, rawBody);
-                    return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
-                }
-                if (notificationType === 'order_status_change' || notificationType === 'order_status_change_test') {
-                    const result = await webHandler.handleVKOrderStatusChange(params, env, rawBody);
-                    return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
-                }
-
-                // 🔑 OK callbacks.payment — подтверждение оплаты (GET-запрос).
-                // OK шлёт: method=callbacks.payment&transaction_id=...&uid=...&amount=...&product_code=...
-                // Это аналог order_status_change с status=chargeable.
-                // Зачисляем кредиты и возвращаем JSON с признаком успеха.
-                if (method === 'callbacks.payment') {
-                    console.log('[OK-Payment] callbacks.payment: transaction_id=' + params.transaction_id + ' uid=' + params.uid + ' product_code=' + params.product_code + ' amount=' + params.amount);
-
-                    // Преобразуем в формат order_status_change и делегируем
-                    const _okParams = {
-                        order_id: params.transaction_id,
-                        status: 'chargeable',
-                        item: params.product_code,
-                        user_id: params.uid,
-                        receiver_id: params.uid,
-                        sig: params.sig,
-                    };
-                    const result = await webHandler.handleVKOrderStatusChange(_okParams, env, rawBody);
-                    console.log('[OK-Payment] callbacks.payment result:', JSON.stringify(result));
-                    return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
-                }
-
-                // Старый OK API (checkout.create / transaction.confirm)
-                const result = await webHandler.handleOKPayment(params, env, rawBody);
-                return {
-                    statusCode: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(result)
-                };
-            } catch (err) {
-                console.error('[OK-Payment] Callback error:', err.message, err.stack);
+                console.error((_isOKCallback ? '[OK-Payment]' : '[VK-Payment]') + ' Callback error:', err.message, err.stack);
                 return {
                     statusCode: 200,
                     headers: { 'Content-Type': 'application/json' },

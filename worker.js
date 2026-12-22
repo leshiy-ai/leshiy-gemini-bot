@@ -459,7 +459,7 @@ const AI_MODELS = {
         FUNCTION: callBotHubTextChat, 
         //MODEL: 'deepseek-chat-v3-0324:free', 
         //MODEL: 'gpt-oss-20b:free',   
-        MODEL: 'gemini-2.5-flash',       
+        MODEL: 'gemini-2.5-flash-lite',       
         API_KEY: 'BOTHUB_API_KEY', 
         //BASE_URL: 'https://bothub.chat/api/v2/openai/v1/chat/completions'
         BASE_URL: 'https://bothub.chat/api/v2/openai/v1',
@@ -509,7 +509,7 @@ const AI_MODELS = {
         FUNCTION: callBotHubVisionChat, 
         //MODEL: 'gemini-2.0-flash-exp:free', 
         //MODEL: 'gpt-4o',   
-        MODEL: 'gemini-2.5-flash',         
+        MODEL: 'gemini-2.5-flash-lite',         
         API_KEY: 'BOTHUB_API_KEY', 
         //BASE_URL: 'https://bothub.chat/api/v2/openai/v1/chat/completions'
         BASE_URL: 'https://bothub.chat/api/v2/openai/v1'
@@ -566,7 +566,7 @@ const AI_MODELS = {
     VIDEO_TO_ANALYSIS_BOTHUB: { 
         SERVICE: 'BOTHUB', 
         FUNCTION: callBothubVideoVision, 
-        MODEL: 'gemini-2.5-flash',         
+        MODEL: 'gemini-2.5-flash-lite',         
         API_KEY: 'BOTHUB_API_KEY', 
         //BASE_URL: 'https://bothub.chat/api/v2/openai/v1/chat/completions'
         BASE_URL: 'https://bothub.chat/api/v2/openai/v1'
@@ -596,7 +596,7 @@ const AI_MODELS = {
     TEXT_TO_TEXT_POLLY: { 
         SERVICE: 'POLLINATIONS', 
         FUNCTION: callPollinationsPolly, 
-        MODEL: 'polly', 
+        MODEL: 'gemma-4-26b-a4b-it', 
         API_KEY: 'POLLINATIONS_API_KEY', 
         //BASE_URL: 'https://gen.pollinations.ai/v1/chat/completions'
         BASE_URL: 'https://gen.pollinations.ai'
@@ -611,11 +611,11 @@ const AI_MODELS = {
         BASE_URL: 'https://gen.pollinations.ai',
         pricing: 1
     },
-    // [Pollinations.ai: Gemini-fast для чата] (0.01 /M pollen)
+    // [Pollinations.ai: Gemini-2.5-flash-lite для чата] (0.01 /M pollen)
     TEXT_TO_TEXT_POLLINATIONS: { 
         SERVICE: 'POLLINATIONS', 
         FUNCTION: callPollinationsChat, 
-        MODEL: 'gemini-fast', 
+        MODEL: 'gemini-2.5-flash-lite', 
         API_KEY: 'POLLINATIONS_API_KEY', 
         //BASE_URL: 'https://gen.pollinations.ai/v1/chat/completions'
         BASE_URL: 'https://gen.pollinations.ai',
