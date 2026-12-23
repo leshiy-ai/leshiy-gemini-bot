@@ -5676,8 +5676,13 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
             const imageBlob = new Blob([imageBuffer], { type: 'image/png' });
             
             body.append('image', imageBlob, 'image.png');
-            body.append('prompt', cleanPrompt);
-            body.append('strength', '0.8'); // Высокая сила для креативного изменения Flux
+            
+            // Передаём параметры в виде JSON в поле 'params'
+            const params = {
+                prompt: cleanPrompt,
+                strength: 0.8
+            };
+            body.append('params', JSON.stringify(params));
 
             // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
             const debugInputs = {
@@ -5691,7 +5696,16 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
                 envData
             ));
 
-            response = await sendAiRequest(body, url, config, envData);
+            // response = await sendAiRequest(body, url, config, envData);
+            
+            // Прямой вызов для проверки multipart
+            response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${CLOUDFLARE_API_TOKEN}`
+                },
+                body: body
+            });
 
         } else {
             // 2. Формирование ТЕЛА ЗАПРОСА (JSON) для обычных моделей
