@@ -5675,20 +5675,16 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
             const imageBuffer = Buffer.from(cleanImageBase64, 'base64');
             const imageBlob = new Blob([imageBuffer], { type: 'image/png' });
             
-            body.append('image', imageBlob, 'image.png');
-            
-            // Передаём параметры в виде JSON в поле 'params'
-            const params = {
-                prompt: cleanPrompt,
-                strength: 0.8
-            };
-            body.append('params', JSON.stringify(params));
+            // Попробуем передать параметры напрямую, сменив 'image' на 'file'
+            body.append('file', imageBlob, 'image.png'); 
+            body.append('prompt', cleanPrompt);
+            body.append('strength', '0.8');
 
             // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
             const debugInputs = {
                 prompt: cleanPrompt,
                 image_b64_length: cleanImageBase64.length,
-                body_type: 'FormData'
+                body_type: 'FormData (file + prompt + strength)'
             };
             envData.ctx.waitUntil(logDebug(
                 "Img2Img-Flux",
