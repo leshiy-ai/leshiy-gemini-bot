@@ -5671,26 +5671,24 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
                 }
             }
 
-            // 2. Формирование структуры согласно схеме API
-            const requestBody = {
-                multipart: {
-                    body: {
-                        image: cleanImageBase64,
-                        prompt: cleanPrompt,
-                        strength: 0.8
-                    },
-                    contentType: "multipart/form-data"
-                }
-            };
+            // 2. Формирование структуры через prepareMultipart
+            const formData = new FormData();
+            const imageBuffer = Buffer.from(cleanImageBase64, 'base64');
+            formData.append('image', new Blob([imageBuffer], { type: 'image/png' }), 'image.png');
+            formData.append('prompt', cleanPrompt);
+            formData.append('strength', '0.8');
+            
+            // Используем вашу функцию prepareMultipart из index.js
+            const { body: multipartBody, contentType } = await prepareMultipart(formData);
 
-            // 3. Отправка напрямую
+            // 3. Отправка
             response = await fetch(url, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${CLOUDFLARE_API_TOKEN}`,
-                    'Content-Type': 'application/json'
+                    'Content-Type': contentType // <--- ВАЖНО: устанавливаем правильный multipart с boundary
                 },
-                body: JSON.stringify(requestBody)
+                body: multipartBody
             });
 
         } else {
