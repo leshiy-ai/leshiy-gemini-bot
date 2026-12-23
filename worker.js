@@ -5675,16 +5675,18 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
             const imageBuffer = Buffer.from(cleanImageBase64, 'base64');
             const imageBlob = new Blob([imageBuffer], { type: 'image/png' });
             
-            // Попробуем передать параметры напрямую, сменив 'image' на 'file'
-            body.append('file', imageBlob, 'image.png'); 
+            // Стандартное именование полей для Cloudflare Workers AI
+            body.append('image', imageBlob, 'image.png');
             body.append('prompt', cleanPrompt);
             body.append('strength', '0.8');
+            body.append('num_steps', '20');
+            body.append('guidance', '3.5');
 
             // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
             const debugInputs = {
                 prompt: cleanPrompt,
                 image_b64_length: cleanImageBase64.length,
-                body_type: 'FormData (file + prompt + strength)'
+                body_type: 'FormData (image + prompt + strength + num_steps + guidance)'
             };
             envData.ctx.waitUntil(logDebug(
                 "Img2Img-Flux",
@@ -5692,8 +5694,6 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
                 envData
             ));
 
-            // response = await sendAiRequest(body, url, config, envData);
-            
             // Прямой вызов для проверки multipart
             response = await fetch(url, {
                 method: 'POST',
