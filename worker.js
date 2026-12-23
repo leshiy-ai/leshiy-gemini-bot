@@ -5661,7 +5661,7 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
         const isFlux = MODEL.includes('flux');
         
         if (isFlux) {
-            // Пытаемся вырезать шаблон "Улучши качество..." и взять только описание сюжета пользователя
+            // 1. Очистка промпта
             let cleanPrompt = prompt;
             const plotMatch = prompt.match(/(?:plot|story|description of the plot|сюжет|описание сюжета)[:*-\s]+(.*?)(?:\s*(?:focus on|фокусируйся на|$))/i);
             if (plotMatch && plotMatch[1]) {
@@ -5671,34 +5671,26 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
                 }
             }
 
-            const body = new FormData();
-            const imageBuffer = Buffer.from(cleanImageBase64, 'base64');
-            const imageBlob = new Blob([imageBuffer], { type: 'image/png' });
-            
-            // Используем структуру, которую требует Cloudflare Workers AI для multipart (согласно API схеме)
-            const bodyData = {
-                image: cleanImageBase64,
-                prompt: cleanPrompt,
-                strength: 0.8,
-                num_steps: 20,
-                guidance: 3.5
-            };
-            
-            const body = {
+            // 2. Формирование структуры согласно схеме API
+            const requestBody = {
                 multipart: {
-                    body: bodyData,
+                    body: {
+                        image: cleanImageBase64,
+                        prompt: cleanPrompt,
+                        strength: 0.8
+                    },
                     contentType: "multipart/form-data"
                 }
             };
 
-            // Отправляем как JSON
+            // 3. Отправка напрямую
             response = await fetch(url, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${CLOUDFLARE_API_TOKEN}`,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify(body)
+                body: JSON.stringify(requestBody)
             });
 
         } else {
