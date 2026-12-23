@@ -222,7 +222,7 @@ const AI_MODELS = {
     FREE_TO_I2I_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAIImg2Img, // <-- ССЫЛКА НА ФУНКЦИЮ
-        MODEL: '@cf/runwayml/stable-diffusion-v1-5-img2img', 
+        MODEL: '@cf/black-forest-labs/flux-2-klein-9b', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
     },
@@ -230,7 +230,7 @@ const AI_MODELS = {
     IMAGE_TO_IMAGE_WORKERS_AI: { 
         SERVICE: 'WORKERS_AI', 
         FUNCTION: callWorkersAIImg2Img, // <-- ССЫЛКА НА ФУНКЦИЮ
-        MODEL: '@cf/runwayml/stable-diffusion-v1-5-img2img', 
+        MODEL: '@cf/black-forest-labs/flux-2-dev', 
         API_KEY: 'CLOUDFLARE_API_TOKEN', 
         BASE_URL: 'CLOUDFLARE_API_URL',
         pricing: 0 // бесплатно
