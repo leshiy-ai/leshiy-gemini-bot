@@ -1689,14 +1689,21 @@ async function uploadBase64MediaToPublicUrl(base64Data, envData, chatId, mode, m
 async function sendAiRequest(body, url, config, envData, isRawBody = false) {
     const safeConfig = config || {};
     const isBinary = isRawBody && (body instanceof ArrayBuffer || body instanceof Uint8Array);
+    const isFormData = body && (
+        body instanceof FormData || 
+        (body.constructor && body.constructor.name === 'FormData') ||
+        (typeof body === 'object' && typeof body.append === 'function')
+    );
     const PROXY_SECRET = envData.GEMINI_PROXY_KEY;
  
     // 1. Формируем заголовки для прокси-врапперов (Яндекс/CF)
     const commonHeaders = {
         'X-Target-URL': url,
-        'X-Proxy-Secret': PROXY_SECRET,
-        'Content-Type': isBinary ? 'application/octet-stream' : 'application/json'
+        'X-Proxy-Secret': PROXY_SECRET
     };
+    if (!isFormData) {
+        commonHeaders['Content-Type'] = isBinary ? 'application/octet-stream' : 'application/json';
+    }
 
     // Если есть Auth (для Bothub/OpenAI), добавляем его
     if (safeConfig.SERVICE === 'WORKERS_AI' || safeConfig.SERVICE === 'CLOUDFLARE') {
@@ -1720,7 +1727,7 @@ async function sendAiRequest(body, url, config, envData, isRawBody = false) {
         response = await envData.LESHIY_AI_PROXY.fetch(url, { // <--- вызываем через биндинг
             method: 'POST',
             headers: commonHeaders,
-            body: isBinary ? body : JSON.stringify(body)
+            body: isFormData ? body : (isBinary ? body : JSON.stringify(body))
         });
         if (response.ok) return response;
         errors.push(`P1 Yandex (${response.status})`);
@@ -1735,7 +1742,7 @@ async function sendAiRequest(body, url, config, envData, isRawBody = false) {
             response = await fetch(fallbackUrl, {
                 method: 'POST',
                 headers: commonHeaders,
-                body: isBinary ? body : JSON.stringify(body)
+                body: isFormData ? body : (isBinary ? body : JSON.stringify(body))
             });
             if (response.ok) return response;
             errors.push(`P2 Cloudflare(${response.status})`);
@@ -5648,33 +5655,70 @@ async function callWorkersAIImg2Img(config, prompt, imageBase64, envData, width,
 
     // 💡 УНИФИКАЦИЯ: Строим URL с использованием динамической модели
     const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${MODEL}`;
-
-    // 2. Формирование ТЕЛА ЗАПРОСА (JSON)
-    const inputs = {
-        // Мы сохраняем ваш жесткий промпт для реставрации, но делаем его условным,
-        // чтобы можно было передавать чистый промпт через config.USE_FIXED_PROMPT
-        "prompt": prompt || "Enhance the quality of the attached image: color it with **bright, natural colors**. Remove **all scratches, cracks, and dust**. Focus on **perfectly preserved original facial features** and **hyperrealism**. Remove frames. Complete the background.",
-        "negative_prompt": "bad art, ugly, deformed, blurry, low quality, unnatural colors, text, watermark **grayscale, monochrome, black and white, faded, sepia, washed out**",
-        image_b64: cleanImageBase64,
-        num_steps: 20,
-        strength: 0.02, // Сила изменения
-        guidance: 12.0, // Точность промпта
-        width: width, 
-        height: height, 
-        style_preset: 'photographic', 
-    };
-
-    // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
-    const debugInputs = { ...inputs, image_b64: `[Base64 длиной ${cleanImageBase64.length}]` };
-    envData.ctx.waitUntil(logDebug(
-        "Img2Img",
-        `Отправка запроса. URL: ${url}. Inputs: \n\`\`\`json\n${JSON.stringify(debugInputs, null, 2)}\n\`\`\``,
-        envData
-    ));
-
+ 
     let response;
     try {
-        response = await sendAiRequest(inputs, url, config, envData);
+        const isFlux = MODEL.includes('flux');
+        
+        if (isFlux) {
+            // Пытаемся вырезать шаблон "Улучши качество..." и взять только описание сюжета пользователя
+            let cleanPrompt = prompt;
+            const plotMatch = prompt.match(/(?:plot|story|description of the plot|сюжет|описание сюжета)[:*-\s]+(.*?)(?:\s*(?:focus on|фокусируйся на|$))/i);
+            if (plotMatch && plotMatch[1]) {
+                const candidate = plotMatch[1].trim().replace(/[.*]+$/, '');
+                if (candidate.length > 1) {
+                    cleanPrompt = candidate;
+                }
+            }
+
+            const body = new FormData();
+            const imageBuffer = Buffer.from(cleanImageBase64, 'base64');
+            const imageBlob = new Blob([imageBuffer], { type: 'image/png' });
+            
+            body.append('image', imageBlob, 'image.png');
+            body.append('prompt', cleanPrompt);
+            body.append('strength', '0.8'); // Высокая сила для креативного изменения Flux
+
+            // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
+            const debugInputs = {
+                prompt: cleanPrompt,
+                image_b64_length: cleanImageBase64.length,
+                body_type: 'FormData'
+            };
+            envData.ctx.waitUntil(logDebug(
+                "Img2Img-Flux",
+                `Отправка FormData запроса. URL: ${url}. Inputs: \n\`\`\`json\n${JSON.stringify(debugInputs, null, 2)}\n\`\`\``,
+                envData
+            ));
+
+            response = await sendAiRequest(body, url, config, envData);
+
+        } else {
+            // 2. Формирование ТЕЛА ЗАПРОСА (JSON) для обычных моделей
+            const inputs = {
+                // Мы сохраняем ваш жесткий промпт для реставрации, но делаем его условным,
+                // чтобы можно было передавать чистый промпт через config.USE_FIXED_PROMPT
+                "prompt": prompt || "Enhance the quality of the attached image: color it with **bright, natural colors**. Remove **all scratches, cracks, and dust**. Focus on **perfectly preserved original facial features** and **hyperrealism**. Remove frames. Complete the background.",
+                "negative_prompt": "bad art, ugly, deformed, blurry, low quality, unnatural colors, text, watermark **grayscale, monochrome, black and white, faded, sepia, washed out**",
+                image_b64: cleanImageBase64,
+                num_steps: 20,
+                strength: 0.02, // Сила изменения
+                guidance: 12.0, // Точность промпта
+                width: width, 
+                height: height, 
+                style_preset: 'photographic', 
+            };
+
+            // --- ДЕБАГ #1: ЛОГИРОВАНИЕ ОТПРАВЛЯЕМОГО ЗАПРОСА (БЕЗ Base64!) ---
+            const debugInputs = { ...inputs, image_b64: `[Base64 длиной ${cleanImageBase64.length}]` };
+            envData.ctx.waitUntil(logDebug(
+                "Img2Img",
+                `Отправка запроса. URL: ${url}. Inputs: \n\`\`\`json\n${JSON.stringify(debugInputs, null, 2)}\n\`\`\``,
+                envData
+            ));
+
+            response = await sendAiRequest(inputs, url, config, envData);
+        }
         /*response = await fetch(url, {
             method: 'POST',
             headers: {
